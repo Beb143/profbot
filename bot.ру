@@ -1,0 +1,115 @@
+import asyncio
+import logging
+import os
+from aiogram import Bot, Dispatcher, types, F
+from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+# Берем токен из настроек Render
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
+
+logging.basicConfig(level=logging.INFO)
+
+bot = Bot(token=BOT_TOKEN)
+dp = Dispatcher()
+
+# --- СОСТОЯНИЯ ---
+class Survey(StatesGroup):
+    choosing_grade = State()
+    choosing_city = State()
+    answering_test = State()
+
+# --- БАЗА ДАННЫХ (ЗАГЛУШКА) ---
+UNIVERSITIES = {
+    "Москва": {
+        "9": ["Колледж связи №54 (IT)", "Московский приборостроительный техникум"],
+        "11": ["МГТУ им. Баумана (IT)", "НИУ ВШЭ (Экономика)", "МФТИ (Физика/IT)"]
+    },
+    "Санкт-Петербург": {
+        "9": ["СПбГУПТД (Колледж)", "Петровский колледж"],
+        "11": ["СПбГУ (IT)", "ИТМО (Программирование)", "Политех (Инженерия)"]
+    }
+}
+
+# --- КНОПКИ ---
+def get_grade_keyboard():
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Я учусь в 9 классе", callback_data="grade_9")
+    builder.button(text="Я учусь в 11 классе", callback_data="grade_11")
+    return builder.as_markup()
+
+def get_city_keyboard():
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Москва", callback_data="city_Москва")
+    builder.button(text="Санкт-Петербург", callback_data="city_Санкт-Петербург")
+    return builder.as_markup()
+
+# --- 1. СТАРТ ---
+@dp.message(Command("start"))
+async def cmd_start(message: types.Message, state: FSMContext):
+    await message.answer("Привет! Я бот «Твой путь» 🚀\nЯ помогу тебе определиться с профессией и найти учебное заведение.\n\nСкажи, в каком классе ты учишься?", reply_markup=get_grade_keyboard())
+    await state.set_state(Survey.choosing_grade)
+
+# --- 2. ВЫБОР КЛАССА ---
+@dp.callback_query(Survey.choosing_grade, F.data.startswith("grade_"))
+async def process_grade(callback: types.CallbackQuery, state: FSMContext):
+    grade = callback.data.split("_")[1]
+    await state.update_data(grade=grade)
+    await callback.message.edit_text(f"Отлично! Ты выбрал {grade} класс.\nВ каком городе ты хочешь учиться?", reply_markup=get_city_keyboard())
+    await state.set_state(Survey.choosing_city)
+    await callback.answer()
+
+# --- 3. ВЫБОР ГОРОДА ---
+@dp.callback_query(Survey.choosing_city, F.data.startswith("city_"))
+async def process_city(callback: types.CallbackQuery, state: FSMContext):
+    city = callback.data.split("_")[1]
+    await state.update_data(city=city)
+    
+    builder = InlineKeyboardBuilder()
+    builder.button(text="А) Работать с техникой", callback_data="test_tech")
+    builder.button(text="Б) Помогать людям", callback_data="test_human")
+    builder.button(text="В) Работать с информацией", callback_data="test_info")
+    
+    await callback.message.edit_text("Супер! Теперь пройди короткий тест.\n\nЧто тебе больше нравится делать?", reply_markup=builder.as_markup())
+    await state.set_state(Survey.answering_test)
+    await callback.answer()
+
+# --- 4. ТЕСТ И ВЫДАЧА РЕЗУЛЬТАТА ---
+@dp.callback_query(Survey.answering_test, F.data.startswith("test_"))
+async def process_test(callback: types.CallbackQuery, state: FSMContext):
+    answer = callback.data.split("_")[1]
+    data = await state.get_data()
+    grade = data.get('grade')
+    city = data.get('city')
+    
+    if answer == "tech":
+        profession = "Инженер, IT-специалист или механик"
+    elif answer == "human":
+        profession = "Психолог, врач или менеджер"
+    else:
+        profession = "Аналитик, программист или бухгалтер"
+    
+    city_unis = UNIVERSITIES.get(city, {}).get(grade, ["Пока база не заполнена"])
+    unis_text = "\n".join([f"• {u}" for u in city_unis])
+    
+    result_text = (
+        f"🎓 **Твои результаты:**\n\n"
+        f"Тебе подходят профессии: **{profession}**.\n\n"
+        f"🏫 **Куда можно поступить в г. {city} после {grade} класса:**\n"
+        f"{unis_text}\n\n"
+        f"Удачи с выбором! Если хочешь пройти заново, напиши /start"
+    )
+    
+    await callback.message.edit_text(result_text, parse_mode="Markdown")
+    await state.clear()
+    await callback.answer()
+
+# --- ЗАПУСК БОТА ---
+async def main():
+    print("Бот запущен! Нажми Ctrl+C для остановки.")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())r
